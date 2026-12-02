@@ -8,6 +8,7 @@
 		formatKbps,
 		profiles,
 		qualities,
+		sizePresets,
 		type Encode,
 		type VCodec
 	} from './profiles';
@@ -20,7 +21,8 @@
 		hasAudio,
 		support,
 		out,
-		plan
+		plan,
+		fileSize
 	}: {
 		enc: Encode;
 		forceFFmpeg: boolean;
@@ -32,20 +34,16 @@
 		support: Partial<Record<VCodec, boolean>>;
 		out: { w: number; h: number };
 		plan: { video: number; bytes: number; tooLow: boolean; minVideo: number };
+		fileSize: number;
 	} = $props();
 
 	const container = $derived(containers.find((c) => c.value === enc.container)!);
 	const fpsOptions = $derived([24, 25, 30, 50, 60].filter((f) => f < srcFps - 0.5));
 
-	function setCodec(c: VCodec) {
-		enc.codec = c;
-		if (!container.codecs.includes(c)) enc.container = 'mp4';
-		fixAudio();
-	}
-	function fixAudio() {
-		const allowed = containers.find((c) => c.value === enc.container)!.audio;
-		if ((enc.audio === 'aac' || enc.audio === 'opus') && !allowed.includes(enc.audio)) enc.audio = allowed[0];
-	}
+	// Container and codec can be picked in either order: combinations that don't fit stay selectable
+	// (marked, and export is blocked with a hint) so switching one doesn't silently change the other.
+	const presets = $derived(sizePresets(fileSize));
+	const dim = 'text-slate-400';
 
 	const label = 'flex items-center gap-1.5 text-mute';
 	const input = 'rounded-md border border-line bg-white px-1.5 py-1 text-ink disabled:opacity-50';
@@ -54,28 +52,36 @@
 <div class="flex flex-col gap-3 text-xs">
 	<div class="grid grid-cols-2 gap-2">
 		<label class="flex flex-col gap-1">
-			<span class={label}>Resolution <InfoHint text={explain.profile} /></span>
-			<select class={input} bind:value={enc.profile}>
-				{#each profiles as p (p.value)}
-					<option value={p.value} disabled={p.value > srcShort}>{p.label}{p.value > srcShort ? ' (would upscale)' : ''}</option>
+			<span class={label}>Container <InfoHint text={explain.container} /></span>
+			<select class={input} bind:value={enc.container}>
+				{#each containers as c (c.value)}
+					{@const fits = c.codecs.includes(enc.codec)}
+					<option value={c.value} class={fits ? '' : dim}>{c.label}{fits ? '' : ` (no ${codecs.find((x) => x.value === enc.codec)!.label})`}</option>
 				{/each}
 			</select>
 		</label>
 		<label class="flex flex-col gap-1">
 			<span class={label}>Codec <InfoHint text={explain.codec[enc.codec]} /></span>
-			<select class={input} value={enc.codec} onchange={(e) => setCodec(e.currentTarget.value as VCodec)}>
+			<select class={input} bind:value={enc.codec}>
 				{#each codecs as c (c.value)}
-					<option value={c.value}>
-						{c.label}{support[c.value] === false ? (c.value === 'av1' ? ' (not in this browser)' : ' (ffmpeg, slow)') : ''}
+					{@const fits = container.codecs.includes(c.value)}
+					<option value={c.value} class={fits ? '' : dim}>
+						{c.label}{!fits
+							? ` (not in ${container.label})`
+							: support[c.value] === false
+								? c.value === 'av1'
+									? ' (not in this browser)'
+									: ' (ffmpeg, slow)'
+								: ''}
 					</option>
 				{/each}
 			</select>
 		</label>
 		<label class="flex flex-col gap-1">
-			<span class={label}>Container <InfoHint text={explain.container} /></span>
-			<select class={input} bind:value={enc.container} onchange={fixAudio}>
-				{#each containers.filter((c) => c.codecs.includes(enc.codec)) as c (c.value)}
-					<option value={c.value}>{c.label}</option>
+			<span class={label}>Resolution <InfoHint text={explain.profile} /></span>
+			<select class={input} bind:value={enc.profile}>
+				{#each profiles as p (p.value)}
+					<option value={p.value} disabled={p.value > srcShort}>{p.label}{p.value > srcShort ? ' (would upscale)' : ''}</option>
 				{/each}
 			</select>
 		</label>
@@ -91,7 +97,11 @@
 				<button
 					type="button"
 					class="flex-1 rounded px-2 py-1 {enc.rate === v ? 'bg-white font-medium shadow-sm' : 'text-mute hover:text-ink'}"
-					onclick={() => (enc.rate = v as Encode['rate'])}>{l}</button
+					onclick={() => {
+						enc.rate = v as Encode['rate'];
+						// Start below the original: a target above it would only make the file bigger.
+						if (v === 'size' && enc.targetMB * 1e6 >= fileSize * 0.9 && presets.length) enc.targetMB = presets.at(-1)!;
+					}}>{l}</button
 				>
 			{/each}
 			<InfoHint text={explain.rate[enc.rate]} />
@@ -112,7 +122,7 @@
 			<div class="flex items-center gap-1.5">
 				<input type="number" min="1" step="1" class="{input} w-20 tabular-nums" bind:value={enc.targetMB} />
 				<span class="text-mute">MB</span>
-				{#each [10, 25, 50, 100, 500] as mb (mb)}
+				{#each presets as mb (mb)}
 					<button
 						type="button"
 						class="rounded-md border px-1.5 py-0.5 {enc.targetMB === mb ? 'border-accent text-accent' : 'border-line hover:border-accent'}"
@@ -143,8 +153,10 @@
 			<span class={label}>Audio <InfoHint text={explain.audio[enc.audio]} /></span>
 			<select class={input} bind:value={enc.audio} disabled={!hasAudio}>
 				<option value="copy">Keep original</option>
-				{#if container.audio.includes('aac')}<option value="aac">AAC</option>{/if}
-				{#if container.audio.includes('opus')}<option value="opus">Opus</option>{/if}
+				{#each ['aac', 'opus'] as const as a (a)}
+					{@const fits = container.audio.includes(a)}
+					<option value={a} class={fits ? '' : dim}>{a === 'aac' ? 'AAC' : 'Opus'}{fits ? '' : ` (not in ${container.label})`}</option>
+				{/each}
 				<option value="none">Remove</option>
 			</select>
 		</label>
@@ -182,11 +194,11 @@
 				</select>
 			</label>
 			<label class="flex flex-col gap-1">
-				<span class={label}>Keyframe every <InfoHint text={explain.keyframeInterval} /></span>
-				<span class="flex items-center gap-1">
-					<input type="number" min="0.5" max="20" step="0.5" class="{input} w-16" bind:value={enc.keyframeInterval} />
-					<span class="text-mute">s</span>
-				</span>
+				<span class={label}>Keyframes <InfoHint text={explain.keyframeInterval} /></span>
+				<select class={input} bind:value={enc.keyframeInterval}>
+					<option value={0}>Auto (encoder decides)</option>
+					{#each [0.5, 1, 2, 5, 10] as k (k)}<option value={k}>Every {k} s</option>{/each}
+				</select>
 			</label>
 			<label class="flex flex-col gap-1">
 				<span class={label}>Hardware <InfoHint text={explain.hwAccel} /></span>

@@ -114,7 +114,7 @@ export async function runWebCodecs(o: {
 							flip: tf.flip,
 							crop: tf.crop ?? undefined,
 							frameRate: enc.fps && enc.fps < o.srcFps ? enc.fps : undefined,
-							keyFrameInterval: enc.keyframeInterval,
+							keyFrameInterval: enc.keyframeInterval || undefined,
 							hardwareAcceleration: enc.hw,
 							allowTransformationMetadata: false,
 							forceTranscode: true

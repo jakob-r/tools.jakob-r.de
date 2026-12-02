@@ -10,6 +10,7 @@
 	import {
 		audioKbpsTotal,
 		codecs,
+		comboProblem,
 		defaultEncode,
 		formatBytes,
 		formatKbps,
@@ -80,6 +81,7 @@
 	const outDuration = $derived(trimRange ? trimRange[1] - trimRange[0] : duration);
 	const audioKbps = $derived(info ? audioKbpsTotal(enc, info.audio) : 0);
 	const plan = $derived(plannedBitrate(enc, { w: out.w, h: out.h, fps, duration: outDuration, audioKbps }));
+	const problem = $derived(mode === 'lossless' ? null : comboProblem(enc));
 	const keptDuration = $derived(segments.reduce((s, [a, b]) => s + b - a, 0));
 	const engine = $derived<'webcodecs' | 'ffmpeg'>(
 		mode === 'lossless' || forceFFmpeg || engineReason ? 'ffmpeg' : 'webcodecs'
@@ -330,7 +332,7 @@
 			!job &&
 			(mode !== 'lossless' ||
 				(!streamsLoading && !streamsError && streams.length > 0 && segments.length > 0 && (streams.some((s) => s.keep) || extras.some((e) => e.keep)))) &&
-			(mode === 'lossless' || plan.video > 0)
+			(mode === 'lossless' || (plan.video > 0 && !problem))
 	);
 
 	async function exportVideo() {
@@ -526,7 +528,7 @@
 					/>
 				</div>
 				<div class="flex shrink-0 flex-wrap items-center gap-1.5 border-t border-line bg-white px-3 pt-2 text-xs">
-					<button type="button" class="{btn} w-16" onclick={togglePlay}>{paused ? '▶ Play' : '❚❚ Pause'}</button>
+					<button type="button" class="{btn} w-[4.5rem] whitespace-nowrap" onclick={togglePlay}>{paused ? '▶ Play' : '❚❚ Pause'}</button>
 					<button type="button" class={btn} title="Previous frame (←)" onclick={() => seek(time - 1 / fps)}>‹</button>
 					<button type="button" class={btn} title="Next frame (→)" onclick={() => seek(time + 1 / fps)}>›</button>
 					<button type="button" class={btn} title="Previous keyframe (,)" disabled={!keys?.length} onclick={() => stepKeyframe(-1)}>⇤ key</button>
@@ -550,7 +552,6 @@
 							{/if}
 						</span>
 					{/if}
-					{#if keys === null}<span class="ml-auto text-mute">Finding keyframes…</span>{/if}
 				</div>
 				<div class="shrink-0 bg-white px-3 pt-1 pb-3">
 					{#if mode === 'lossless'}
@@ -574,7 +575,7 @@
 					{:else}
 						<section>
 							<h2 class="mb-2 text-xs font-semibold tracking-wide text-mute uppercase">Encode</h2>
-							<EncodePanel bind:enc bind:forceFFmpeg {srcShort} srcFps={fps} hasAudio={!!info.audio.length} {support} {out} {plan} />
+							<EncodePanel bind:enc bind:forceFFmpeg {srcShort} srcFps={fps} hasAudio={!!info.audio.length} {support} {out} {plan} fileSize={file.size} />
 						</section>
 					{/if}
 					{#if shownCommands.length}
@@ -608,6 +609,7 @@
 					{#if mode !== 'lossless' && engine === 'ffmpeg' && enc.codec !== ffmpegCodec(enc.codec, enc.container)}
 						<p class="text-amber-700">ffmpeg.wasm has no AV1 encoder; this export uses {ffmpegCodec(enc.codec, enc.container) === 'vp9' ? 'VP9' : 'H.264'}.</p>
 					{/if}
+					{#if problem}<p class="text-red-700">{problem}</p>{/if}
 					{#if mode === 'recode' && plan.bytes > file.size * 1.05}
 						<p class="text-amber-700">Larger than the original ({formatBytes(file.size)}). Lower the quality or resolution, or set a target size.</p>
 					{/if}

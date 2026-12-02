@@ -1,4 +1,6 @@
 <script lang="ts">
+	import InfoHint from '#lib/core/InfoHint.svelte';
+	import { explain } from './explain';
 	import { formatTime } from './profiles';
 
 	let {
@@ -32,6 +34,7 @@
 	const tAt = (clientX: number) => clamp(((clientX - el.getBoundingClientRect().left) / width) * duration, 0, duration);
 
 	const MIN = 0.05;
+	const KF_H = 12;
 	let drag: { kind: 'seek' } | { kind: 'start' | 'end' | 'move'; i: number; t0: number; seg: [number, number] } | null = null;
 
 	function down(e: PointerEvent, kind: 'seek' | 'start' | 'end' | 'move', i = -1) {
@@ -87,17 +90,31 @@
 		if (!canvas || !width) return;
 		const dpr = devicePixelRatio || 1;
 		canvas.width = Math.round(width * dpr);
-		canvas.height = Math.round(10 * dpr);
+		canvas.height = Math.round(KF_H * dpr);
 		const ctx = canvas.getContext('2d')!;
 		ctx.scale(dpr, dpr);
-		ctx.clearRect(0, 0, width, 10);
+		ctx.clearRect(0, 0, width, KF_H);
 		ctx.fillStyle = '#6366f1';
+		const ks = keyframes ?? [];
+		// Diamonds while they fit, thin lines when keyframes are packed tightly.
+		let gap = Infinity;
+		for (let i = 1; i < ks.length; i++) gap = Math.min(gap, x(ks[i]) - x(ks[i - 1]));
+		const diamonds = gap >= 9;
 		let last = -1;
-		for (const k of keyframes ?? []) {
+		for (const k of ks) {
 			const px = Math.round(x(k));
 			if (px === last) continue;
 			last = px;
-			ctx.fillRect(px, 0, 1, 10);
+			if (diamonds) {
+				const px2 = Math.min(Math.max(px, 4), width - 4);
+				ctx.beginPath();
+				ctx.moveTo(px2, 1);
+				ctx.lineTo(px2 + 4, KF_H / 2);
+				ctx.lineTo(px2, KF_H - 1);
+				ctx.lineTo(px2 - 4, KF_H / 2);
+				ctx.closePath();
+				ctx.fill();
+			} else ctx.fillRect(px, 1, 1, KF_H - 2);
 		}
 	});
 </script>
@@ -105,7 +122,7 @@
 <div
 	bind:this={el}
 	bind:clientWidth={width}
-	class="relative h-20 cursor-pointer touch-none select-none"
+	class="relative h-24 cursor-pointer touch-none select-none"
 	role="slider"
 	tabindex="-1"
 	aria-label="Timeline"
@@ -118,10 +135,11 @@
 	onpointercancel={() => (drag = null)}
 >
 	<!-- ruler -->
-	<div class="absolute inset-x-0 top-0 h-5 border-b border-line">
+	<div class="absolute inset-x-0 top-0 h-5 overflow-hidden border-b border-line">
 		{#each ticks as t (t)}
 			<div class="absolute top-0 h-full border-l border-slate-300" style:left="{x(t)}px">
-				<span class="ml-1 text-[10px] text-mute tabular-nums">{formatTime(t, step < 1)}</span>
+				<!-- No label where it would run past the right edge. -->
+				{#if x(t) < width - 44}<span class="ml-1 text-[10px] text-mute tabular-nums">{formatTime(t, step < 1)}</span>{/if}
 			</div>
 		{/each}
 	</div>
@@ -156,7 +174,12 @@
 	</div>
 
 	<!-- keyframes -->
-	<canvas bind:this={canvas} class="pointer-events-none absolute inset-x-0 top-[68px] h-2.5 w-full opacity-60"></canvas>
+	<canvas bind:this={canvas} class="pointer-events-none absolute inset-x-0 top-[66px] h-3 w-full opacity-80"></canvas>
+	<div class="absolute top-[80px] left-0 flex items-center gap-1 text-[10px] text-mute" role="presentation" onpointerdown={(e) => e.stopPropagation()}>
+		<span class="text-accent">◆</span>
+		{keyframes === null ? 'Finding keyframes…' : `${keyframes.length} keyframe${keyframes.length === 1 ? '' : 's'}`}
+		<InfoHint text={explain.keyframes} />
+	</div>
 
 	<!-- playhead -->
 	<div class="pointer-events-none absolute top-0 bottom-0 w-px bg-red-500" style:left="{x(time)}px">

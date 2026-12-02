@@ -77,7 +77,8 @@ export function encodeCommand(o: EncodeArgs): Command {
 		parts.push({ args: ['-minrate', `${k}k`, '-maxrate', `${k}k`, '-bufsize', `${k}k`], explain: flag.maxrate });
 	else parts.push({ args: ['-maxrate', `${Math.round(k * 1.5)}k`, '-bufsize', `${k * 2}k`], explain: flag.maxrate });
 	const fps = enc.fps && enc.fps < o.fps ? enc.fps : o.fps;
-	parts.push({ args: ['-g', String(Math.max(1, Math.round(fps * enc.keyframeInterval)))], explain: flag.g });
+	if (enc.keyframeInterval)
+		parts.push({ args: ['-g', String(Math.max(1, Math.round(fps * enc.keyframeInterval)))], explain: flag.g });
 	parts.push({ args: ['-pix_fmt', 'yuv420p'], explain: flag.pixfmt });
 
 	if (!audio) parts.push({ args: ['-an'], explain: flag.an });

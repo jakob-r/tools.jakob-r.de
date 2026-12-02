@@ -18,6 +18,7 @@ export type Encode = {
 	bitrateMode: 'variable' | 'constant';
 	/** 0 = original */
 	fps: number;
+	/** Seconds; 0 = let the encoder decide. */
 	keyframeInterval: number;
 	hw: 'no-preference' | 'prefer-hardware' | 'prefer-software';
 	audio: 'copy' | 'aac' | 'opus' | 'none';
@@ -69,6 +70,23 @@ export const containers: { value: Container; label: string; codecs: VCodec[]; au
 	{ value: 'mkv', label: 'MKV', codecs: ['avc', 'hevc', 'vp9', 'av1'], audio: ['aac', 'opus'] },
 	{ value: 'webm', label: 'WebM', codecs: ['vp9', 'av1'], audio: ['opus'] }
 ];
+
+/** Why this codec/audio/container combination can't be exported, or null. */
+export function comboProblem(enc: Encode): string | null {
+	const c = containers.find((x) => x.value === enc.container)!;
+	const name = codecs.find((x) => x.value === enc.codec)!.label;
+	if (!c.codecs.includes(enc.codec)) return `${c.label} can't hold ${name} video. Pick ${c.codecs.map((v) => codecs.find((x) => x.value === v)!.label).join(' or ')}.`;
+	if ((enc.audio === 'aac' || enc.audio === 'opus') && !c.audio.includes(enc.audio))
+		return `${c.label} can't hold ${enc.audio === 'aac' ? 'AAC' : 'Opus'} audio. Pick ${c.audio.map((a) => a.toUpperCase()).join(' or ')}.`;
+	return null;
+}
+
+/** Round target sizes (MB) below the original file size. */
+export function sizePresets(fileBytes: number) {
+	const nice = [1, 2, 5, 8, 10, 16, 25, 50, 100, 250, 500, 1000, 2000, 4000, 8000];
+	const below = nice.filter((mb) => mb * 1e6 < fileBytes * 0.9);
+	return below.slice(-5);
+}
 
 export const qualities: { value: QualityLevel; label: string }[] = [
 	{ value: 'very-low', label: 'Very low' },

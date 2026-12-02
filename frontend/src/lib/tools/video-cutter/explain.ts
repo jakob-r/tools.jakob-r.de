@@ -26,7 +26,7 @@ export const explain = {
 	bitrateMode:
 		'Variable bitrate (VBR) spends more bits on complex scenes and fewer on static ones while averaging the target: better quality per byte. Constant bitrate (CBR) keeps the rate flat, mainly useful for live streaming.',
 	keyframeInterval:
-		'A keyframe (I-frame) is a full picture; the frames in between only store changes. More frequent keyframes make seeking and later lossless cuts more precise but cost a little size. 2 s is a good default.',
+		'A keyframe (I-frame) is a full picture; the frames in between only store changes. More frequent keyframes make seeking and later lossless cuts more precise but cost a little size. 2 s is a good default. Auto lets the encoder decide: ffmpeg (x264/x265) puts keyframes at scene cuts and at least every 250 frames; the browser encoder can’t detect scenes and uses one every 2 s.',
 	hwAccel:
 		'Hardware encoders (the GPU or media engine) are much faster and save battery; software encoders are slower but can look slightly better at low bitrates. "Auto" lets the browser choose.',
 	fps: 'Frames per second. Lowering it (e.g. 60 → 30) saves size and halves the encoding work; motion looks less smooth. Never raises the original rate in a useful way.',
@@ -44,6 +44,8 @@ export const explain = {
 		ffmpeg:
 			'Uses ffmpeg compiled to WebAssembly, running single-threaded in your browser (~31 MB, loaded once). Works for almost any file, but re-encoding is slow.'
 	},
+	keyframes:
+		'◆ marks a keyframe: a frame stored as a full picture. The frames after it only store changes, so lossless cuts can only start at a keyframe. Use ⇤ key / key ⇥ (or , and .) to jump between them.',
 	keyframeCut:
 		'Copied video can only start at a keyframe, because the frames after it are stored as changes to it. Segment starts snap to the keyframe ticks on the timeline; ends can be anywhere.',
 	disposition: {

@@ -22,8 +22,12 @@
     "vite": "^8.3.5"
   },
   "dependencies": {
+    "@ffmpeg/core": "^0.12.10",
+    "@ffmpeg/ffmpeg": "^0.12.15",
+    "@ffmpeg/util": "^0.12.2",
     "fflate": "^0.8.3",
     "marked": "^18.1.1",
+    "mediabunny": "^1.66.5",
     "pdfjs-dist": "^6.4.299",
     "polygon-clipping": "^0.15.7",
     "turndown": "^7.2.4",

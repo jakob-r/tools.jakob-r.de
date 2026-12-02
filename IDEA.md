@@ -169,3 +169,12 @@ A tool to plan the dimensions of the driveway of a house.
 - We can have multiple layers of start and end points
 - We can select the layers that contribute to the union of the final pathway.
 - Ideally the tool can also figure out K-Turn or 3-Point Turn, if needed.
+
+### Video Cutter
+
+- Using ffmpeg.wasm in the background
+- Main usage: Recode video without edits to a specific profiles (1080p, 4K, etc.)
+- User can define target file size
+- User can go to lossless edit mode (cut at keyframes, swap audiotracks, manage subtitles etc.)
+- In lossy edit mode user can crop, rotate, resize, etc.
+- It is always explained what certain cryptic encoder settings do.

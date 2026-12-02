@@ -35,5 +35,12 @@ export const tools: Tool[] = [
 		description: 'Find a drivable path for your car on a property plan, K-turns included, and get the area the driveway needs.',
 		tags: ['driveway', 'car', 'turning circle', 'planning'],
 		thumbnail: '/tools/driveway-planner.svg'
+	},
+	{
+		slug: 'video-cutter',
+		title: 'Video Cutter',
+		description: 'Shrink videos to 1080p, 4K or a target file size, cut losslessly at keyframes, swap audio and subtitle tracks, crop and rotate.',
+		tags: ['video', 'ffmpeg', 'compress', 'cut', 'mp4'],
+		thumbnail: '/tools/video-cutter.svg'
 	}
 ];

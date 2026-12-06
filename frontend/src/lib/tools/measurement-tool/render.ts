@@ -23,6 +23,8 @@ export const CORRECTION_COLOR = '#10b981';
 
 export function drawOverlay(ctx: CanvasRenderingContext2D, o: Overlay) {
 	const { doc, toDisp, px } = o;
+	const labels: Pending[] = [];
+	const obstacles: Box[] = [];
 	ctx.lineCap = 'round';
 	ctx.lineJoin = 'round';
 
@@ -48,7 +50,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, o: Overlay) {
 			ticks(ctx, a, b, 7 * px, SCALE_COLOR, w);
 			const len = planeLength(o.H, s.pts[0], s.pts[1]);
 			const text = s.length ? `Scale ${fmtLen(s.length)} ${s.unit}` : `Scale · ${lengthText(len, null, doc.unit)}`;
-			label(ctx, text, mid(a, b), normal(a, b), SCALE_COLOR, px);
+			label(labels, ctx, text, mid(a, b), normal(a, b), SCALE_COLOR, px);
 		}
 	}
 
@@ -64,7 +66,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, o: Overlay) {
 			line(ctx, a, b);
 			stroke(ctx, m.color, w);
 			ticks(ctx, a, b, 7 * px, m.color, w);
-			label(ctx, text, mid(a, b), normal(a, b), m.color, px);
+			label(labels, ctx, text, mid(a, b), normal(a, b), m.color, px);
 		} else if (m.kind === 'angle') {
 			const v = b;
 			const arms = c2 ? [a, c2] : [a];
@@ -99,7 +101,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, o: Overlay) {
 				const tb = t1 + d / 2;
 				const dir = { x: Math.cos(tb), y: Math.sin(tb) };
 				// Wide-open angles put the label on the outside so it does not cover the arms.
-				label(ctx, text, { x: v.x + dir.x * (r + 4 * px), y: v.y + dir.y * (r + 4 * px) }, dir, m.color, px);
+				label(labels, ctx, text, { x: v.x + dir.x * (r + 4 * px), y: v.y + dir.y * (r + 4 * px) }, dir, m.color, px);
 			}
 		}
 	}
@@ -110,8 +112,13 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, o: Overlay) {
 			const p = toDisp(p0);
 			if (!p) return;
 			marker(ctx, p, String(i + 1), g.color, px, sel);
+			const r = 11 * px;
+			obstacles.push({ x0: p.x - r, y0: p.y - r, x1: p.x + r, y1: p.y + r });
 		});
 	}
+
+	// Labels go last, on top of everything, each where it overlaps nothing placed before it.
+	placeLabels(ctx, labels, obstacles, px);
 }
 
 const fmtLen = (v: number) => (Math.round(v * 1000) / 1000).toString();
@@ -162,27 +169,79 @@ function ticks(ctx: CanvasRenderingContext2D, a: Vec, b: Vec, len: number, color
 	stroke(ctx, color, width);
 }
 
-/** A rounded label next to `at`, pushed out along `dir`. */
-function label(ctx: CanvasRenderingContext2D, text: string, at: Vec, dir: Vec, color: string, px: number) {
-	const size = 12 * px;
-	ctx.font = `600 ${size}px ${FONT}`;
+type Box = { x0: number; y0: number; x1: number; y1: number };
+type Pending = { text: string; at: Vec; dir: Vec; color: string; w: number; h: number };
+
+const LABEL_SIZE = 12;
+
+/** Queues a rounded label next to `at`, ideally pushed out along `dir`. */
+function label(labels: Pending[], ctx: CanvasRenderingContext2D, text: string, at: Vec, dir: Vec, color: string, px: number) {
+	ctx.font = `600 ${LABEL_SIZE * px}px ${FONT}`;
 	const w = ctx.measureText(text).width + 12 * px;
-	const h = size + 8 * px;
-	// Move the box out until its nearest edge sits a few pixels from the anchor.
-	const reach = Math.abs(dir.x) * (w / 2) + Math.abs(dir.y) * (h / 2) + 5 * px;
-	const cx = at.x + dir.x * reach;
-	const cy = at.y + dir.y * reach;
-	ctx.beginPath();
-	ctx.roundRect(cx - w / 2, cy - h / 2, w, h, 4 * px);
-	ctx.fillStyle = 'rgba(255,255,255,0.92)';
-	ctx.fill();
-	ctx.strokeStyle = color;
-	ctx.lineWidth = 1.25 * px;
-	ctx.stroke();
-	ctx.fillStyle = '#1e293b';
-	ctx.textAlign = 'center';
-	ctx.textBaseline = 'middle';
-	ctx.fillText(text, cx, cy + 0.5 * px);
+	const h = (LABEL_SIZE + 8) * px;
+	labels.push({ text, at, dir, color, w, h });
+}
+
+const overlaps = (a: Box, b: Box) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+
+/**
+ * Greedy placement: each label tries spots near its anchor, cheapest first (its own side, then
+ * slid along the line, then the other side, then further out), and takes the first that is free.
+ * A label that had to move away from its anchor gets a thin leader line back to it.
+ */
+function placeLabels(ctx: CanvasRenderingContext2D, labels: Pending[], obstacles: Box[], px: number) {
+	const placed: Box[] = [...obstacles];
+	const gap = 3 * px;
+	for (const l of labels) {
+		const { at, dir, w, h } = l;
+		const t = { x: -dir.y, y: dir.x };
+		// Distance from the anchor to the box edge along `d`, plus a small margin.
+		const reach = (d: Vec) => Math.abs(d.x) * (w / 2) + Math.abs(d.y) * (h / 2) + 5 * px;
+		const candidates: { c: Vec; cost: number }[] = [];
+		for (const side of [1, -1])
+			for (let ring = 0; ring < 6; ring++)
+				for (const slide of [0, 0.6, -0.6, 1.2, -1.2]) {
+					const d = { x: dir.x * side, y: dir.y * side };
+					const out = reach(d) + ring * (h + gap);
+					const along = slide * (Math.abs(t.x) * w + Math.abs(t.y) * h);
+					candidates.push({
+						c: { x: at.x + d.x * out + t.x * along, y: at.y + d.y * out + t.y * along },
+						cost: ring * 2 + Math.abs(slide) + (side < 0 ? 1.5 : 0)
+					});
+				}
+		candidates.sort((a, b) => a.cost - b.cost);
+		const boxAt = (c: Vec): Box => ({ x0: c.x - w / 2 - gap, y0: c.y - h / 2 - gap, x1: c.x + w / 2 + gap, y1: c.y + h / 2 + gap });
+		const best = candidates.find(({ c }) => !placed.some((b) => overlaps(boxAt(c), b))) ?? candidates[0];
+		const c = best.c;
+		placed.push(boxAt(c));
+		if (best !== candidates[0]) {
+			// Leader from the anchor to the nearest point of the box.
+			const nx = Math.max(c.x - w / 2, Math.min(at.x, c.x + w / 2));
+			const ny = Math.max(c.y - h / 2, Math.min(at.y, c.y + h / 2));
+			if (Math.hypot(nx - at.x, ny - at.y) > 8 * px) {
+				ctx.beginPath();
+				ctx.moveTo(at.x, at.y);
+				ctx.lineTo(nx, ny);
+				stroke(ctx, 'rgba(255,255,255,0.85)', 3 * px);
+				ctx.beginPath();
+				ctx.moveTo(at.x, at.y);
+				ctx.lineTo(nx, ny);
+				stroke(ctx, l.color, 1 * px);
+			}
+		}
+		ctx.font = `600 ${LABEL_SIZE * px}px ${FONT}`;
+		ctx.beginPath();
+		ctx.roundRect(c.x - w / 2, c.y - h / 2, w, h, 4 * px);
+		ctx.fillStyle = 'rgba(255,255,255,0.92)';
+		ctx.fill();
+		ctx.strokeStyle = l.color;
+		ctx.lineWidth = 1.25 * px;
+		ctx.stroke();
+		ctx.fillStyle = '#1e293b';
+		ctx.textAlign = 'center';
+		ctx.textBaseline = 'middle';
+		ctx.fillText(l.text, c.x, c.y + 0.5 * px);
+	}
 }
 
 function marker(ctx: CanvasRenderingContext2D, p: Vec, text: string, color: string, px: number, sel: boolean) {

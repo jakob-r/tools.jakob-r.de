@@ -31,7 +31,8 @@
     "pdfjs-dist": "^6.4.299",
     "polygon-clipping": "^0.15.7",
     "turndown": "^7.2.4",
-    "turndown-plugin-gfm": "^1.0.2"
+    "turndown-plugin-gfm": "^1.0.2",
+    "utif2": "^4.1.0"
   },
   "imports": {
     "#lib/*.ts": "./src/lib/*.ts",

@@ -42,5 +42,12 @@ export const tools: Tool[] = [
 		description: 'Shrink videos to 1080p, 4K or a target file size, cut losslessly at keyframes, swap audio and subtitle tracks, crop and rotate.',
 		tags: ['video', 'ffmpeg', 'compress', 'cut', 'mp4'],
 		thumbnail: '/tools/video-cutter.svg'
+	},
+	{
+		slug: 'measurement-tool',
+		title: 'Measurement Tool',
+		description: 'Measure distances and angles and count things on photos, scans and PDFs. Set a scale, correct for tilt, export the annotated image.',
+		tags: ['measure', 'ruler', 'scale', 'angle', 'count', 'perspective'],
+		thumbnail: '/tools/measurement-tool.svg'
 	}
 ];

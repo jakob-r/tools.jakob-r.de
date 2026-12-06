@@ -178,3 +178,13 @@ A tool to plan the dimensions of the driveway of a house.
 - User can go to lossless edit mode (cut at keyframes, swap audiotracks, manage subtitles etc.)
 - In lossy edit mode user can crop, rotate, resize, etc.
 - It is always explained what certain cryptic encoder settings do.
+
+### Measurement Tool
+
+- I can upload images with a wide support of file formats (JPG, PNG, SVG, PDF, etc.)
+- Tools to count units
+- Tool to define scale
+- Tool to paint a square or circle to correct aspect ratio, and tilt
+- Ruler to measure and annotate distances
+- Ruler to measure and annotate angles
+- Export the annotated image

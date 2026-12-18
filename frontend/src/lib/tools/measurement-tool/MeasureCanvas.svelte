@@ -1,10 +1,10 @@
 <script lang="ts" module>
-	export type Mode = 'select' | 'distance' | 'angle' | 'count' | 'scale' | 'quad' | 'ellipse';
+	export type Mode = 'select' | 'distance' | 'angle' | 'area' | 'count' | 'scale' | 'quad' | 'ellipse';
 </script>
 
 <script lang="ts">
 	import { apply, dist, ellipseHandles, invert, segmentDistance, type Mat3, type Vec } from './geometry';
-	import { palette, type Doc } from './model';
+	import { boxAxes, boxCorners, boxFromDiagonal, imageOutline, palette, shapeNames, type Doc, type Shape, type ShapeKind } from './model';
 	import { CORRECTION_COLOR, drawOverlay, SCALE_COLOR } from './render';
 	import type { Picture } from './importImage';
 	import type { Warped } from './warp';
@@ -17,6 +17,7 @@
 		H,
 		mpu,
 		mode = $bindable(),
+		areaShape,
 		selected = $bindable(),
 		activeGroup,
 		names,
@@ -31,6 +32,8 @@
 		H: Mat3;
 		mpu: number | null;
 		mode: Mode;
+		/** What Area mode draws. */
+		areaShape: ShapeKind;
 		selected: string | null;
 		activeGroup: string | null;
 		names: boolean;
@@ -44,6 +47,8 @@
 	type Handle =
 		| { kind: 'measure'; id: string; i: number }
 		| { kind: 'count'; id: string; i: number }
+		/** Polygon vertex, or rectangle/ellipse box corner (0–3, in order around). */
+		| { kind: 'shape'; id: string; i: number }
 		| { kind: 'scale'; i: number }
 		| { kind: 'quad'; i: number }
 		| { kind: 'ellipse'; which: 'c' | 'r1' | 'r2' };
@@ -52,9 +57,14 @@
 		| { kind: 'handle'; h: Handle; moved: boolean }
 		/** Pressed on a point in a drawing mode: dragging moves it, a click draws there. */
 		| { kind: 'pending'; h: Handle; x: number; y: number; shift: boolean }
+		/** Moves a whole measure or shape; `at` is on the corrected plane, so true sizes stay. */
 		| { kind: 'move'; id: string; from: Vec[]; at: Vec; moved: boolean }
 		| { kind: 'draft'; x: number; y: number }
-		| { kind: 'ellipse'; c: Vec };
+		| { kind: 'ellipse'; c: Vec }
+		/** Drawing a rectangle or ellipse: `a` is the first corner on the plane. */
+		| { kind: 'box'; id: string; a: Vec; x: number; y: number }
+		/** Alt-dragging a box corner turns the box around its center (plane coordinates). */
+		| { kind: 'rotate'; id: string; m: Vec; t0: number; a0: Vec; c0: Vec; th0: number; moved: boolean };
 
 	let canvas: HTMLCanvasElement;
 	let width = $state(0);
@@ -70,7 +80,8 @@
 	let drag = $state.raw<Drag | null>(null);
 
 	const HIT = 9;
-	const need: Partial<Record<Mode, number>> = { distance: 2, angle: 3, scale: 2, quad: 4 };
+	/** Drawing modes that finish after a fixed number of clicks. Distance paths and polygons finish on demand. */
+	const need: Partial<Record<Mode, number>> = { angle: 3, scale: 2, quad: 4 };
 
 	const Hinv = $derived(invert(H));
 	const toDisp = (p: Vec): Vec | null => (corrected ? apply(H, p) : p);
@@ -104,6 +115,7 @@
 	$effect(() => {
 		// Leaving a drawing mode drops an unfinished shape.
 		void mode;
+		void areaShape;
 		draft = [];
 	});
 
@@ -132,6 +144,14 @@
 		}
 		doc.scale?.pts.forEach((p, i) => add({ kind: 'scale', i }, p));
 		for (const m of doc.measures) m.pts.forEach((p, i) => add({ kind: 'measure', id: m.id, i }, p));
+		for (const s of doc.shapes) {
+			if (s.kind === 'polygon') s.pts.forEach((p, i) => add({ kind: 'shape', id: s.id, i }, p));
+			else
+				boxCorners(H, s)?.forEach((c, i) => {
+					const p = apply(Hinv, c);
+					if (p) add({ kind: 'shape', id: s.id, i }, p);
+				});
+		}
 		for (const g of doc.groups) g.pts.forEach((p, i) => add({ kind: 'count', id: g.id, i }, p));
 		return out;
 	}
@@ -147,15 +167,28 @@
 		return best?.h ?? null;
 	}
 
-	/** Measure whose line passes under `w`. */
+	/** Segments of a measure or shape outline, in display coordinates. */
+	function segments(id: string): [Vec, Vec][] {
+		const m = doc.measures.find((m) => m.id === id);
+		if (m) {
+			const pts = m.pts.map(toDisp);
+			if (pts.some((p) => !p)) return [];
+			const q = pts as Vec[];
+			if (m.kind === 'angle') return q.length === 3 ? [[q[1], q[0]], [q[1], q[2]]] : [];
+			return q.slice(1).map((p, i) => [q[i], p]);
+		}
+		const s = doc.shapes.find((s) => s.id === id);
+		const o = s && imageOutline(H, s)?.map(toDisp);
+		if (!o || o.some((p) => !p)) return [];
+		const q = o as Vec[];
+		return q.map((p, i) => [p, q[(i + 1) % q.length]]);
+	}
+
+	/** Measure or shape whose line passes under `w`. */
 	function hitLine(w: Vec): string | null {
 		const tol = HIT / view!.s;
-		for (const m of [...doc.measures].reverse()) {
-			const pts = m.pts.map(toDisp);
-			if (pts.some((p) => !p)) continue;
-			const segs: [Vec, Vec][] = m.kind === 'distance' ? [[pts[0]!, pts[1]!]] : [[pts[1]!, pts[0]!], [pts[1]!, pts[2]!]];
-			if (segs.some(([a, b]) => segmentDistance(w, a, b) < tol)) return m.id;
-		}
+		for (const id of [...doc.measures.map((m) => m.id), ...doc.shapes.map((s) => s.id)].reverse())
+			if (segments(id).some(([a, b]) => segmentDistance(w, a, b) < tol)) return id;
 		const s = doc.scale;
 		if (s && s.pts.length === 2) {
 			const [a, b] = s.pts.map(toDisp);
@@ -164,8 +197,32 @@
 		return null;
 	}
 
+	/** Shape whose inside is under `w` (topmost first). */
+	function hitInside(w: Vec): string | null {
+		for (const s of [...doc.shapes].reverse()) {
+			const o = imageOutline(H, s)?.map(toDisp);
+			if (o && o.every((p) => p) && inPolygon(w, o as Vec[])) return s.id;
+		}
+		return null;
+	}
+
+	function inPolygon(p: Vec, pts: Vec[]) {
+		let inside = false;
+		for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+			const a = pts[i];
+			const b = pts[j];
+			if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+		}
+		return inside;
+	}
+
 	const owner = (h: Handle) =>
-		h.kind === 'measure' || h.kind === 'count' ? h.id : h.kind === 'scale' ? 'scale' : 'correction';
+		h.kind === 'measure' || h.kind === 'count' || h.kind === 'shape' ? h.id : h.kind === 'scale' ? 'scale' : 'correction';
+
+	const plane = (p: Vec) => apply(H, p);
+	const unplane = (p: Vec) => apply(Hinv, p);
+	/** Points of a measure or shape that move together. */
+	const itemPts = (id: string) => doc.measures.find((m) => m.id === id)?.pts ?? doc.shapes.find((s) => s.id === id)?.pts;
 
 	/** In drawing modes, Shift keeps the new segment horizontal, vertical or at 15° steps on screen. */
 	function snapped(src: Vec, e: { shiftKey: boolean }): Vec {
@@ -189,12 +246,21 @@
 			drag = pan();
 			return;
 		}
-		const src = fromDisp(w);
+		let src = fromDisp(w);
+		// Rectangles and ellipses are drawn by dragging, so a press on a point starts one there.
+		if (mode === 'area' && areaShape !== 'polygon') {
+			const at = snapTo(w);
+			if (at) src = at;
+		}
 		// Existing points can be dragged in every mode, unless a shape is half drawn.
-		const h = draft.length ? null : hitHandle(w);
+		const h = draft.length || (mode === 'area' && areaShape !== 'polygon') ? null : hitHandle(w);
 		if (h) {
 			if (h.kind === 'count' && e.altKey) {
 				removeCount(h.id, h.i);
+				return;
+			}
+			if ((h.kind === 'shape' || h.kind === 'measure') && e.altKey) {
+				altHandle(h);
 				return;
 			}
 			if (mode === 'select') {
@@ -205,12 +271,57 @@
 		}
 		if (mode === 'select') {
 			const id = hitLine(w);
+			selected = id ?? hitInside(w);
+			const at = src && plane(src);
+			const pts = id && id !== 'scale' ? itemPts(id) : null;
+			if (at && id && pts) drag = { kind: 'move', id, from: pts.map((p) => ({ ...p })), at, moved: false };
+			else drag = pan();
+		} else if (mode === 'area' && areaShape !== 'polygon') {
+			const a = src && plane(src);
+			if (!a || !src) return;
+			const n = doc.shapes.filter((s) => s.kind === areaShape).length + 1;
+			const id = crypto.randomUUID();
+			doc.shapes.push({ id, kind: areaShape, name: `${shapeNames[areaShape]} ${n}`, color: nextColor(), pts: [src, src], th: 0 });
 			selected = id;
-			if (src && id && id !== 'scale') {
-				const m = doc.measures.find((m) => m.id === id)!;
-				drag = { kind: 'move', id, from: m.pts.map((p) => ({ ...p })), at: src, moved: false };
-			} else drag = pan();
+			drag = { kind: 'box', id, a, x: e.clientX, y: e.clientY };
 		} else if (src) place(src, e);
+	}
+
+	/** An existing point under `w` (display coordinates), in image pixels, skipping `except`'s own points. */
+	function snapTo(w: Vec, except?: string): Vec | null {
+		const h = hitHandle(w);
+		if (!h || (except && owner(h) === except)) return null;
+		const at = handles().find((x) => JSON.stringify(x.h) === JSON.stringify(h));
+		return at ? fromDisp(at.p) : null;
+	}
+
+	const nextColor = () => palette[(doc.measures.length + doc.shapes.length) % palette.length];
+
+	/** Alt-click on a point: drops a polygon or path point; on a box corner, starts turning the box. */
+	function altHandle(h: Extract<Handle, { kind: 'shape' | 'measure' }>) {
+		if (h.kind === 'measure') {
+			const m = doc.measures.find((m) => m.id === h.id);
+			if (m?.kind === 'distance' && m.pts.length > 2) {
+				m.pts.splice(h.i, 1);
+				oncommit();
+			}
+			return;
+		}
+		const s = doc.shapes.find((s) => s.id === h.id);
+		if (!s) return;
+		selected = s.id;
+		if (s.kind === 'polygon') {
+			if (s.pts.length > 3) {
+				s.pts.splice(h.i, 1);
+				oncommit();
+			}
+			return;
+		}
+		const c = boxCorners(H, s);
+		const ptr = pointer && plane(pointer);
+		if (!c || !ptr) return;
+		const m = { x: (c[0].x + c[2].x) / 2, y: (c[0].y + c[2].y) / 2 };
+		drag = { kind: 'rotate', id: s.id, m, t0: Math.atan2(ptr.y - m.y, ptr.x - m.x), a0: c[0], c0: c[2], th0: s.th, moved: false };
 	}
 
 	/** A click in the current mode at `src`. */
@@ -230,16 +341,31 @@
 				drag = { kind: 'ellipse', c: src };
 				break;
 			default: {
-				// A double click would otherwise give a zero-length line.
 				const last = draft.length ? toDisp(draft[draft.length - 1]) : null;
 				const here = toDisp(src);
-				if (last && here && dist(last, here) * view!.s < 3) return;
+				// Clicking the last point again (or a double click) finishes a path or polygon;
+				// elsewhere it would only give a zero-length segment.
+				if (last && here && dist(last, here) * view!.s < 3) {
+					if (open() && draft.length >= minPts()) finishDraft();
+					return;
+				}
+				// Clicking the first point closes a polygon.
+				const first = toDisp(draft[0] ?? src);
+				if (mode === 'area' && draft.length >= 3 && first && here && dist(first, here) * view!.s < HIT) {
+					finishDraft();
+					return;
+				}
 				draft = [...draft, snapped(src, e)];
-				if (draft.length >= need[mode]!) finishDraft();
+				const n = need[mode];
+				if (n && draft.length >= n) finishDraft();
 				else drag = { kind: 'draft', x: e.clientX, y: e.clientY };
 			}
 		}
 	}
+
+	/** Drafts that take any number of points: distance paths and polygons. */
+	const open = () => mode === 'distance' || (mode === 'area' && areaShape === 'polygon');
+	const minPts = () => (mode === 'distance' ? 2 : 3);
 
 	function pointermove(e: PointerEvent) {
 		if (!view) return;
@@ -267,11 +393,60 @@
 				}
 				break;
 			case 'move': {
-				if (!src) break;
+				const q = src && plane(src);
+				if (!q) break;
 				const { id, from, at } = drag;
-				const m = doc.measures.find((m) => m.id === id);
-				if (m) m.pts = from.map((p) => ({ x: p.x + src.x - at.x, y: p.y + src.y - at.y }));
+				const moved = from.map((p0) => {
+					const p = plane(p0);
+					return p && unplane({ x: p.x + q.x - at.x, y: p.y + q.y - at.y });
+				});
+				if (moved.some((p) => !p)) break;
+				const item = doc.measures.find((m) => m.id === id) ?? doc.shapes.find((s) => s.id === id);
+				if (item) item.pts = moved as Vec[];
 				drag.moved = true;
+				break;
+			}
+			case 'box': {
+				const did = drag.id;
+				const s = doc.shapes.find((s) => s.id === did);
+				const snap = e.shiftKey ? null : snapTo(w, did);
+				let q = plane(snap ?? src ?? { x: NaN, y: NaN });
+				if (!s || !q || !isFinite(q.x)) break;
+				if (e.shiftKey) {
+					// Square or circle on the corrected plane.
+					const [u, n] = boxAxes(s.th);
+					const d = { x: q.x - drag.a.x, y: q.y - drag.a.y };
+					const du = d.x * u.x + d.y * u.y;
+					const dn = d.x * n.x + d.y * n.y;
+					const k = Math.max(Math.abs(du), Math.abs(dn));
+					const su = (du < 0 ? -1 : 1) * k;
+					const sn = (dn < 0 ? -1 : 1) * k;
+					q = { x: drag.a.x + u.x * su + n.x * sn, y: drag.a.y + u.y * su + n.y * sn };
+				}
+				const p1 = unplane(q);
+				if (p1) s.pts = [s.pts[0], p1];
+				break;
+			}
+			case 'rotate': {
+				const did = drag.id;
+				const s = doc.shapes.find((s) => s.id === did);
+				const q = src && plane(src);
+				if (!s || !q) break;
+				const { m, a0, c0 } = drag;
+				let d = Math.atan2(q.y - m.y, q.x - m.x) - drag.t0;
+				// Shift turns in 15° steps.
+				if (e.shiftKey) d = Math.round((drag.th0 + d) / (Math.PI / 12)) * (Math.PI / 12) - drag.th0;
+				const rot = (p: Vec) => ({
+					x: m.x + (p.x - m.x) * Math.cos(d) - (p.y - m.y) * Math.sin(d),
+					y: m.y + (p.x - m.x) * Math.sin(d) + (p.y - m.y) * Math.cos(d)
+				});
+				const a = unplane(rot(a0));
+				const c = unplane(rot(c0));
+				if (a && c) {
+					s.pts = [a, c];
+					s.th = drag.th0 + d;
+					drag.moved = true;
+				}
 				break;
 			}
 			case 'ellipse': {
@@ -293,11 +468,20 @@
 			// Clicked right on an existing point: draw there, snapped onto it.
 			const at = handles().find((x) => JSON.stringify(x.h) === JSON.stringify(d.h));
 			const src = at && fromDisp(at.p);
-			if (src && mode !== 'ellipse') place(src, { shiftKey: false, clientX: e.clientX, clientY: e.clientY });
+			if (src && mode !== 'ellipse' && !(mode === 'area' && areaShape !== 'polygon')) place(src, { shiftKey: false, clientX: e.clientX, clientY: e.clientY });
 			// `place` may start a new drag for the draft; a click must not leave it hanging.
 			if (drag?.kind === 'draft') drag = null;
-		} else if (d.kind === 'handle' || d.kind === 'move') {
+		} else if (d.kind === 'handle' || d.kind === 'move' || d.kind === 'rotate') {
 			if (d.moved) oncommit();
+		} else if (d.kind === 'box') {
+			const s = doc.shapes.find((s) => s.id === d.id);
+			const a = s && toDisp(s.pts[0]);
+			const b = s && toDisp(s.pts[1]);
+			// A click without a drag leaves nothing behind.
+			if (!a || !b || Math.abs(a.x - b.x) * view.s < 4 || Math.abs(a.y - b.y) * view.s < 4) {
+				doc.shapes = doc.shapes.filter((s) => s.id !== d.id);
+				selected = null;
+			} else oncommit();
 		} else if (d.kind === 'ellipse') {
 			const c = doc.correction;
 			// A plain click leaves a small circle to adjust.
@@ -305,11 +489,12 @@
 			mode = 'select';
 			oncommit();
 		} else if (d.kind === 'draft' && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6) {
-			// Press, drag and release draws a line in one go.
+			// Press, drag and release draws a line in one go (or the next polygon side).
 			const src = fromDisp(dispAt(e));
 			if (src) {
 				draft = [...draft, snapped(src, e)];
-				if (draft.length >= need[mode]!) finishDraft();
+				const n = need[mode];
+				if ((n && draft.length >= n) || (mode === 'distance' && draft.length === 2)) finishDraft();
 			}
 		}
 	}
@@ -319,6 +504,23 @@
 		if (h.kind === 'measure') {
 			const m = doc.measures.find((m) => m.id === h.id);
 			if (m) m.pts[h.i] = p;
+		} else if (h.kind === 'shape') {
+			const s = doc.shapes.find((s) => s.id === h.id);
+			if (!s) return;
+			if (s.kind === 'polygon') s.pts[h.i] = p;
+			else {
+				// A corner moves, the opposite one stays, the sides keep their direction.
+				const q = plane(p);
+				const c = boxCorners(H, s);
+				if (!q || !c) return;
+				const opp = c[(h.i + 2) % 4];
+				const box = boxFromDiagonal(q, opp, s.th);
+				// Corners 1 and 3 dragged: their diagonal gives the new corners 0 and 2.
+				const [a, b] = h.i % 2 === 0 ? (h.i === 0 ? [q, opp] : [opp, q]) : h.i === 1 ? [box[1], box[3]] : [box[3], box[1]];
+				const pa = unplane(a);
+				const pb = unplane(b);
+				if (pa && pb) s.pts = [pa, pb];
+			}
 		} else if (h.kind === 'count') {
 			const g = doc.groups.find((g) => g.id === h.id);
 			if (g) g.pts[h.i] = p;
@@ -342,15 +544,16 @@
 		drag = null;
 		if (mode === 'distance' || mode === 'angle') {
 			const kind = mode;
-			const n = doc.measures.filter((m) => m.kind === kind).length + 1;
+			const path = kind === 'distance' && pts.length > 2;
+			const label = kind === 'angle' ? 'Angle' : path ? 'Path' : 'Distance';
+			const n = doc.measures.filter((m) => m.kind === kind && (kind === 'angle' || m.pts.length > 2 === path)).length + 1;
 			const id = crypto.randomUUID();
-			doc.measures.push({
-				id,
-				kind,
-				name: `${kind === 'distance' ? 'Distance' : 'Angle'} ${n}`,
-				color: palette[doc.measures.length % palette.length],
-				pts
-			});
+			doc.measures.push({ id, kind, name: `${label} ${n}`, color: nextColor(), pts });
+			selected = id;
+		} else if (mode === 'area') {
+			const n = doc.shapes.filter((s) => s.kind === 'polygon').length + 1;
+			const id = crypto.randomUUID();
+			doc.shapes.push({ id, kind: 'polygon', name: `Polygon ${n}`, color: nextColor(), pts, th: 0 });
 			selected = id;
 		} else if (mode === 'scale') {
 			doc.scale = { pts, length: doc.scale?.length ?? null, unit: doc.scale?.unit ?? doc.unit };
@@ -378,10 +581,32 @@
 		if (e.key === ' ') {
 			space = true;
 			e.preventDefault();
-		} else if (e.key === 'Escape') {
-			if (draft.length) draft = [];
-			else mode = 'select';
-		} else if (e.key === 'Enter' && draft.length) draft = [];
+		} else if (e.key === 'Escape' || e.key === 'Enter') {
+			// A path or polygon that is already complete is kept; anything shorter is dropped.
+			if (draft.length && open() && draft.length >= minPts()) finishDraft();
+			else if (draft.length) draft = [];
+			else if (e.key === 'Escape') mode = 'select';
+		}
+	}
+
+	/** Double click on a path or polygon side (Select mode): adds a point there. */
+	function dblclick(e: MouseEvent) {
+		if (!view || mode !== 'select') return;
+		const w = dispAt(e);
+		if (hitHandle(w)) return;
+		const id = hitLine(w);
+		const item = id && (doc.measures.find((m) => m.id === id && m.kind === 'distance') ?? doc.shapes.find((s) => s.id === id && s.kind === 'polygon'));
+		if (!item) return;
+		const segs = segments(item.id);
+		let best = 0;
+		segs.forEach(([a, b], i) => {
+			if (segmentDistance(w, a, b) < segmentDistance(w, segs[best][0], segs[best][1])) best = i;
+		});
+		const src = fromDisp(w);
+		if (!src) return;
+		item.pts.splice(best + 1, 0, src);
+		selected = item.id;
+		oncommit();
 	}
 
 	function wheel(e: WheelEvent) {
@@ -450,7 +675,11 @@
 			const chain = [...pts, ...(ptr ? [ptr] : [])].map(toDisp).filter((p): p is Vec => !!p);
 			ctx.beginPath();
 			chain.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-			if (mode === 'quad' && chain.length === 4) ctx.closePath();
+			if ((mode === 'quad' && chain.length === 4) || (mode === 'area' && chain.length >= 3)) ctx.closePath();
+			if (mode === 'area' && chain.length >= 3) {
+				ctx.fillStyle = 'rgba(99,102,241,0.08)';
+				ctx.fill();
+			}
 			ctx.setLineDash(mode === 'distance' || mode === 'angle' ? [] : [6 * px, 4 * px]);
 			ctx.strokeStyle = draftColor();
 			ctx.lineWidth = 2 * px;
@@ -474,10 +703,10 @@
 	}
 
 	function draftColor() {
-		return mode === 'scale' ? SCALE_COLOR : mode === 'quad' ? CORRECTION_COLOR : palette[doc.measures.length % palette.length];
+		return mode === 'scale' ? SCALE_COLOR : mode === 'quad' ? CORRECTION_COLOR : nextColor();
 	}
 	function colorOf(id: string) {
-		return doc.measures.find((m) => m.id === id)?.color ?? '#334155';
+		return doc.measures.find((m) => m.id === id)?.color ?? doc.shapes.find((s) => s.id === id)?.color ?? '#334155';
 	}
 
 	function dot(ctx: CanvasRenderingContext2D, p: Vec, px: number, fill: string, stroke: string) {
@@ -588,6 +817,7 @@
 			screen = null;
 		}}
 		onwheel={wheel}
+		ondblclick={dblclick}
 		oncontextmenu={(e) => e.preventDefault()}
 	></canvas>
 </div>

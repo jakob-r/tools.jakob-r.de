@@ -46,8 +46,8 @@ export const tools: Tool[] = [
 	{
 		slug: 'measurement-tool',
 		title: 'Measurement Tool',
-		description: 'Measure distances and angles and count things on photos, scans and PDFs. Set a scale, correct for tilt, export the annotated image.',
-		tags: ['measure', 'ruler', 'scale', 'angle', 'count', 'perspective'],
+		description: 'Measure distances, paths, areas and angles and count things on photos, scans and PDFs. Set a scale, correct for tilt, export the annotated image.',
+		tags: ['measure', 'ruler', 'scale', 'angle', 'area', 'count', 'perspective'],
 		thumbnail: '/tools/measurement-tool.svg'
 	}
 ];

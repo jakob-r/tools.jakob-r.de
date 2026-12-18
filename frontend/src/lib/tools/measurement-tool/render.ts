@@ -1,5 +1,5 @@
 import { ellipsePoints, orderQuad, type Mat3, type Vec } from './geometry';
-import { lengthText, planeLength, valueText, type Doc } from './model';
+import { areaText, imageOutline, lengthText, planeLength, shapeArea, valueText, type Doc } from './model';
 
 export type Overlay = {
 	doc: Doc;
@@ -54,6 +54,22 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, o: Overlay) {
 		}
 	}
 
+	for (const sh of doc.shapes) {
+		const outline = imageOutline(o.H, sh)?.map(toDisp);
+		if (!outline || outline.some((p) => !p)) continue;
+		const pts = outline as Vec[];
+		const sel = o.selected === sh.id;
+		const w = (sel ? 3 : 2) * px;
+		poly(ctx, pts, true);
+		ctx.fillStyle = withAlpha(sh.color, sel ? 0.22 : 0.14);
+		ctx.fill();
+		halo(ctx, () => poly(ctx, pts, true), w, px);
+		poly(ctx, pts, true);
+		stroke(ctx, sh.color, w);
+		const text = (o.names && sh.name ? `${sh.name}: ` : '') + areaText(shapeArea(o.H, sh), o.mpu, doc.unit);
+		label(labels, ctx, text, areaCentroid(pts), { x: 0, y: 0 }, sh.color, px);
+	}
+
 	for (const m of doc.measures) {
 		const pts = m.pts.map(toDisp);
 		if (pts.some((p) => !p)) continue;
@@ -62,11 +78,22 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, o: Overlay) {
 		const w = (sel ? 3 : 2) * px;
 		const text = (o.names && m.name ? `${m.name}: ` : '') + valueText(m, o.H, o.mpu, doc.unit);
 		if (m.kind === 'distance' && b) {
-			halo(ctx, () => line(ctx, a, b), w, px);
-			line(ctx, a, b);
+			const path = pts as Vec[];
+			halo(ctx, () => poly(ctx, path, false), w, px);
+			poly(ctx, path, false);
 			stroke(ctx, m.color, w);
-			ticks(ctx, a, b, 7 * px, m.color, w);
-			label(labels, ctx, text, mid(a, b), normal(a, b), m.color, px);
+			const end = path[path.length - 1];
+			ticks(ctx, a, b, 7 * px, m.color, w, [a]);
+			ticks(ctx, path[path.length - 2], end, 7 * px, m.color, w, [end]);
+			// Paths: small dots at the bends, the label on the middle segment.
+			for (const p of path.slice(1, -1)) {
+				ctx.beginPath();
+				ctx.arc(p.x, p.y, 2.5 * px, 0, Math.PI * 2);
+				ctx.fillStyle = m.color;
+				ctx.fill();
+			}
+			const k = Math.floor((path.length - 1) / 2);
+			label(labels, ctx, text, mid(path[k], path[k + 1]), normal(path[k], path[k + 1]), m.color, px);
 		} else if (m.kind === 'angle') {
 			const v = b;
 			const arms = c2 ? [a, c2] : [a];
@@ -121,6 +148,29 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, o: Overlay) {
 	placeLabels(ctx, labels, obstacles, px);
 }
 
+/** `#rrggbb` with an alpha. */
+function withAlpha(hex: string, a: number) {
+	const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+	return m ? `rgba(${parseInt(m[1], 16)},${parseInt(m[2], 16)},${parseInt(m[3], 16)},${a})` : hex;
+}
+
+/** Center of mass of a polygon (falls back to the vertex mean when it is degenerate). */
+function areaCentroid(pts: Vec[]): Vec {
+	let a = 0;
+	let x = 0;
+	let y = 0;
+	for (let i = 0; i < pts.length; i++) {
+		const p = pts[i];
+		const q = pts[(i + 1) % pts.length];
+		const c = p.x * q.y - q.x * p.y;
+		a += c;
+		x += (p.x + q.x) * c;
+		y += (p.y + q.y) * c;
+	}
+	if (Math.abs(a) < 1e-9) return { x: pts.reduce((s, p) => s + p.x, 0) / pts.length, y: pts.reduce((s, p) => s + p.y, 0) / pts.length };
+	return { x: x / (3 * a), y: y / (3 * a) };
+}
+
 const fmtLen = (v: number) => (Math.round(v * 1000) / 1000).toString();
 const dist = (a: Vec, b: Vec) => Math.hypot(a.x - b.x, a.y - b.y);
 const mid = (a: Vec, b: Vec): Vec => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
@@ -159,10 +209,10 @@ function halo(ctx: CanvasRenderingContext2D, trace: () => void, width: number, p
 	stroke(ctx, 'rgba(255,255,255,0.85)', width + 3 * px);
 }
 
-function ticks(ctx: CanvasRenderingContext2D, a: Vec, b: Vec, len: number, color: string, width: number) {
+function ticks(ctx: CanvasRenderingContext2D, a: Vec, b: Vec, len: number, color: string, width: number, at: Vec[] = [a, b]) {
 	const n = normal(a, b);
 	ctx.beginPath();
-	for (const p of [a, b]) {
+	for (const p of at) {
 		ctx.moveTo(p.x - n.x * len, p.y - n.y * len);
 		ctx.lineTo(p.x + n.x * len, p.y + n.y * len);
 	}
@@ -192,8 +242,12 @@ const overlaps = (a: Box, b: Box) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 &
 function placeLabels(ctx: CanvasRenderingContext2D, labels: Pending[], obstacles: Box[], px: number) {
 	const placed: Box[] = [...obstacles];
 	const gap = 3 * px;
+	const boxes: { l: Pending; c: Vec }[] = [];
 	for (const l of labels) {
-		const { at, dir, w, h } = l;
+		const { at, w, h } = l;
+		// A zero direction means "on the anchor itself" (area labels), else above it.
+		const centered = !l.dir.x && !l.dir.y;
+		const dir = centered ? { x: 0, y: -1 } : l.dir;
 		const t = { x: -dir.y, y: dir.x };
 		// Distance from the anchor to the box edge along `d`, plus a small margin.
 		const reach = (d: Vec) => Math.abs(d.x) * (w / 2) + Math.abs(d.y) * (h / 2) + 5 * px;
@@ -209,6 +263,7 @@ function placeLabels(ctx: CanvasRenderingContext2D, labels: Pending[], obstacles
 						cost: ring * 2 + Math.abs(slide) + (side < 0 ? 1.5 : 0)
 					});
 				}
+		if (centered) candidates.push({ c: at, cost: -1 });
 		candidates.sort((a, b) => a.cost - b.cost);
 		const boxAt = (c: Vec): Box => ({ x0: c.x - w / 2 - gap, y0: c.y - h / 2 - gap, x1: c.x + w / 2 + gap, y1: c.y + h / 2 + gap });
 		const best = candidates.find(({ c }) => !placed.some((b) => overlaps(boxAt(c), b))) ?? candidates[0];
@@ -229,6 +284,11 @@ function placeLabels(ctx: CanvasRenderingContext2D, labels: Pending[], obstacles
 				stroke(ctx, l.color, 1 * px);
 			}
 		}
+		boxes.push({ l, c });
+	}
+	// Boxes after all leader lines, so no leader crosses a label.
+	for (const { l, c } of boxes) {
+		const { w, h } = l;
 		ctx.font = `600 ${LABEL_SIZE * px}px ${FONT}`;
 		ctx.beginPath();
 		ctx.roundRect(c.x - w / 2, c.y - h / 2, w, h, 4 * px);

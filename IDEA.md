@@ -187,4 +187,8 @@ A tool to plan the dimensions of the driveway of a house.
 - Tool to paint a square or circle to correct aspect ratio, and tilt
 - Ruler to measure and annotate distances
 - Ruler to measure and annotate angles
+- Draw areas (rectangle/square, ellipse/circle, polygon) and show their area and perimeter, true to form on the corrected plane
+- Paths: a distance can run through several points
+- Totals of all lengths and areas
+- Save the work (with the image) and pick up the last session after a reload
 - Export the annotated image

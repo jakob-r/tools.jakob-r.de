@@ -114,6 +114,8 @@ export type Correction =
 			pts: Vec[];
 			/** True width ÷ height of the rectangle (1 for a square). */
 			ratio: number;
+			/** True width in `unit`, when known: then the reference also sets the scale. */
+			real?: { w: number; unit: Unit } | null;
 	  }
 	| {
 			kind: 'ellipse';
@@ -123,6 +125,8 @@ export type Correction =
 			/** Semi-axes along `th` and perpendicular to it, in image pixels. */
 			r1: number;
 			r2: number;
+			/** True diameter in `unit`, when known: then the reference also sets the scale. */
+			real?: { d: number; unit: Unit } | null;
 	  };
 
 export function ellipseHandles(e: Extract<Correction, { kind: 'ellipse' }>): [Vec, Vec] {
@@ -217,6 +221,33 @@ export function quadOk(pts: Vec[]) {
 		sign = Math.sign(cross);
 	}
 	return true;
+}
+
+/**
+ * Meters per corrected-plane unit implied by a reference of known size, or null.
+ * Quad: the top edge (as ordered) is the true width. Ellipse: the circle's true diameter.
+ */
+export function referenceMpu(c: Correction | null, H: Mat3): number | null {
+	if (!c?.real) return null;
+	let planeLen: number;
+	let realLen: number;
+	if (c.kind === 'quad') {
+		if (c.pts.length !== 4 || !(c.real.w > 0)) return null;
+		const q = orderQuad(c.pts);
+		const a = apply(H, q[0]);
+		const b = apply(H, q[1]);
+		if (!a || !b) return null;
+		planeLen = dist(a, b);
+		realLen = c.real.w * units[c.real.unit];
+	} else {
+		if (!(c.real.d > 0)) return null;
+		const o = apply(H, c.c);
+		const p = apply(H, ellipseHandles(c)[0]);
+		if (!o || !p) return null;
+		planeLen = 2 * dist(o, p);
+		realLen = c.real.d * units[c.real.unit];
+	}
+	return planeLen > 0 ? realLen / planeLen : null;
 }
 
 // --- Units ------------------------------------------------------------------------------

@@ -23,6 +23,13 @@ export const tools: Tool[] = [
 		thumbnail: '/tools/base64-encoder-decoder.svg'
 	},
 	{
+		slug: 'json-diff',
+		title: 'JSON Diff',
+		description: 'Compare two JSON documents by structure. Ignore order or capitalization and search both sides at once.',
+		tags: ['json', 'diff', 'compare'],
+		thumbnail: '/tools/json-diff.svg'
+	},
+	{
 		slug: 'gpx-cleaner',
 		title: 'GPX Cleaner',
 		description: 'One-click cleanup for GPS tracks: removes spikes, pause drift and the drive home. Compare before and after.',

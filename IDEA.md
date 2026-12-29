@@ -64,8 +64,7 @@ Compares two JSON documents by structure, not by text lines, and shows the diffe
 - User can choose between horizontal or vertical split
 - Load from the local file system, paste from the clipboard, or drag & drop a file onto a pane
 - JSON is automatically beautified
-- Syntax errors are shown with line and column; common near-JSON (comments, trailing commas, NDJSON) is accepted, with a note about what was repaired
-- Swap sides, and clear one or both panes
+- Syntax errors are shown with line and column
 
 #### Comparison options
 
@@ -75,44 +74,27 @@ The options only change what counts as a difference. They never change the data 
 - Ignore order in arrays
 - Match array items by a key field (e.g. `id`), so a moved or edited object is compared with its counterpart; the field is suggested automatically
 - Ignore capitalization in values, and separately in keys; keys that collide after ignoring case are flagged
-- Ignore leading, trailing and repeated whitespace in strings
-- Treat `null`, empty values and missing keys as equal
-- Treat numbers and booleans written as strings as equal (`"1"` = `1`, `"true"` = `true`)
-- Numeric tolerance (e.g. `0.1 + 0.2` = `0.3`)
-- Treat equal points in time in different formats or time zones as equal
 - Ignore paths, typically volatile fields like `updatedAt` or `requestId`: click a key to ignore it, or enter a pattern (e.g. `items[*].etag`)
 
 #### Search
 
 - One search field filters both sides at once to the matching keys, values or paths, keeping their parents so the context stays visible
 - Both sides stay aligned: a match on one side also shows its counterpart
-- Plain text, case-sensitive or regular expression; limit to keys or values
 - Number of matches, and jump to the next or previous one
 
 #### Reading the result
 
 - Aligned side by side view with synchronized scrolling
 - Added, removed, changed, moved and type change are marked by color and symbol
-- Changed characters are highlighted inside long strings
 - Summary with the number of differences per kind; click a kind to show only that one
 - "Only differences" view that collapses unchanged parts; objects and arrays can be folded
-- Next / previous difference buttons with keyboard shortcuts
-- Clear message when both sides are equal, naming the options that made them equal
+- Next / previous difference buttons
 - Copy the path or the value of any node
 - Option to sort the JSON by key recursively
 
 #### Export
 
 - Copy or save the differences as a readable report (Markdown)
-- Copy or save a JSON Patch (RFC 6902) that turns Left into Right
-- Save either side, pretty-printed or minified
-
-#### Convenience
-
-- Decode JSON that is nested inside a string, so it is compared by structure too
-- Large files (several MB) stay responsive; the comparison runs in the background
-- Comparison options are remembered for the next visit
-- Example data on the start page
 
 ### GPX Cleaner
 
